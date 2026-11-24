@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# IDE
+.vscode/
+
+# Environment variables
+.env
+.env.*
+
+# Runtime database files
+data/*.jsonl
+data/indexes/*
+!data/indexes/.gitkeep
+
+# Operating system
+.DS_Store
+Thumbs.db
