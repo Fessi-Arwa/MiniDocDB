@@ -1,5 +1,6 @@
 """Low-level JSON Lines persistence using only the Python standard library."""
 
+import hashlib
 import json
 import threading
 from collections.abc import Iterable, Iterator
@@ -47,7 +48,7 @@ def validate_document(document: Any) -> Document:
     validate_value(document)
 
     document_id = document.get("_id")
-    
+
     if not isinstance(document_id, str) or not document_id.strip():
         raise InvalidDocumentError("A document must have a non-empty string '_id'.")
 
@@ -91,6 +92,50 @@ class JsonlStorage:
                     raise CorruptStorageError(
                         f"Invalid JSONL record at line {line_number}: {exc}"
                     ) from exc
+
+    def read_documents_with_offsets(
+        self,
+    ) -> tuple[list[tuple[int, Document]], str]:
+        """Read documents with binary byte offsets and a digest of the file."""
+        records: list[tuple[int, Document]] = []
+        digest = hashlib.sha256()
+        with self.lock, self.file_path.open("rb") as file:
+            line_number = 0
+            while True:
+                offset = file.tell()
+                raw_line = file.readline()
+                if not raw_line:
+                    break
+                line_number += 1
+                digest.update(raw_line)
+                if not raw_line.strip():
+                    continue
+                try:
+                    line = raw_line.decode("utf-8")
+                    document = validate_document(json.loads(line))
+                    records.append((offset, document))
+                except (UnicodeDecodeError, json.JSONDecodeError, InvalidDocumentError) as exc:
+                    raise CorruptStorageError(
+                        f"Invalid JSONL record at line {line_number}: {exc}"
+                    ) from exc
+        return records, digest.hexdigest()
+
+    def read_document_at_offset(self, offset: int) -> Document:
+        """Read one JSONL record at a byte offset returned by the binary scanner."""
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise ValueError("A document offset must be a non-negative integer.")
+
+        with self.lock, self.file_path.open("rb") as file:
+            file.seek(offset)
+            raw_line = file.readline()
+        if not raw_line:
+            raise CorruptStorageError(f"No document exists at byte offset {offset}.")
+        try:
+            return validate_document(json.loads(raw_line.decode("utf-8")))
+        except (UnicodeDecodeError, json.JSONDecodeError, InvalidDocumentError) as exc:
+            raise CorruptStorageError(
+                f"Invalid JSONL record at byte offset {offset}: {exc}"
+            ) from exc
 
     def append_document(self, document: Document) -> None:
         """Append one valid document and a newline to the JSONL file."""

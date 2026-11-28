@@ -21,6 +21,25 @@ def test_create_and_read_document(collection):
     assert collection.read("user-1") == inserted
 
 
+def test_read_with_stats_counts_documents_examined(collection):
+    documents = [
+        {"_id": "first", "value": 1},
+        {"_id": "middle", "value": 2},
+        {"_id": "last", "value": 3},
+    ]
+    for document in documents:
+        collection.create(document)
+
+    assert collection.read_with_stats("first") == (documents[0], 1)
+    assert collection.read_with_stats("middle") == (documents[1], 2)
+    assert collection.read_with_stats("last") == (documents[2], 3)
+
+
+def test_read_with_stats_missing_document_raises_not_found(collection):
+    with pytest.raises(DocumentNotFoundError):
+        collection.read_with_stats("missing")
+
+
 def test_duplicate_identifier_is_rejected(collection):
     collection.create({"_id": "user-1", "name": "Arwa"})
 

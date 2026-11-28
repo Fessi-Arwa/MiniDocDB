@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.engine.index import FieldIndex, IndexManager
 from app.engine.storage import (
     Document,
     DocumentNotFoundError,
@@ -17,17 +18,20 @@ class JsonlCollection:
 
     def __init__(self, storage: JsonlStorage) -> None:
         self.storage = storage
+        self.indexes = IndexManager(storage)
 
     def create(self, document: Document) -> Document:
         """Insert a document; callers must provide its unique ``_id``."""
         normalized = validate_document(document)
         with self.storage.lock:
-            existing, _ = self._find_unlocked(normalized["_id"])
-            if existing is not None:
+            documents = self.storage.read_documents()
+            if any(doc["_id"] == normalized["_id"] for doc in documents):
                 raise DuplicateDocumentError(
                     f"Document with _id {normalized['_id']!r} already exists."
                 )
-            self.storage.append_document(normalized)
+            self.indexes.mark_dirty()
+            self.storage.replace_documents([*documents, normalized])
+            self.indexes.refresh_after_write()
         return normalized
 
     def read(self, document_id: str) -> Document:
@@ -61,7 +65,9 @@ class JsonlCollection:
                     updated["_id"] = document_id
                     updated = validate_document(updated)
                     documents[index] = updated
+                    self.indexes.mark_dirty()
                     self.storage.replace_documents(documents)
+                    self.indexes.refresh_after_write()
                     return updated
 
         raise DocumentNotFoundError(
@@ -77,7 +83,31 @@ class JsonlCollection:
                 raise DocumentNotFoundError(
                     f"Document with _id {document_id!r} was not found."
                 )
+            self.indexes.mark_dirty()
             self.storage.replace_documents(remaining)
+            self.indexes.refresh_after_write()
+
+    def create_index(self, field_name: str = "_id") -> None:
+        """Create or replace a persistent index for a top-level field."""
+        self.indexes.create_index(field_name)
+
+    def find_by(self, field_name: str, value: Any) -> list[Document]:
+        """Find documents using a previously created field index."""
+        return self.indexes.find(field_name, value)
+
+    def rebuild_indexes(self, field_name: str | None = None) -> None:
+        """Rebuild one registered index or all indexes from JSONL storage."""
+        self.indexes.rebuild_indexes(field_name)
+
+    def find_by_scan(self, field_name: str, value: Any) -> list[Document]:
+        """Find matching documents by scanning JSONL, without consulting indexes."""
+        expected_key = FieldIndex.value_key(value)
+        return [
+            document
+            for document in self.storage.read_documents()
+            if field_name in document
+            and FieldIndex.value_key(document[field_name]) == expected_key
+        ]
 
     def _find_unlocked(self, document_id: str) -> tuple[Document | None, int]:
         documents_read = 0

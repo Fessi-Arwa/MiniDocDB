@@ -1,6 +1,12 @@
 """Filesystem-backed MiniDocDB engine."""
 
 from app.engine.crud import JsonlCollection
+from app.engine.index import (
+    FieldIndex,
+    IndexCorruptionError,
+    IndexManager,
+    IndexNotFoundError,
+)
 from app.engine.storage import (
     CorruptStorageError,
     DocumentNotFoundError,
@@ -13,6 +19,10 @@ __all__ = [
     "CorruptStorageError",
     "DocumentNotFoundError",
     "DuplicateDocumentError",
+    "FieldIndex",
+    "IndexCorruptionError",
+    "IndexManager",
+    "IndexNotFoundError",
     "InvalidDocumentError",
     "JsonlCollection",
     "JsonlStorage",
