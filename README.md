@@ -1,8 +1,9 @@
 # MiniDocDB
 
 MiniDocDB is an academic document database implemented directly on the filesystem.
-The current implementation covers Phase 1 (JSON Lines storage and CRUD) and
-Phase 2 (custom persistent indexes with byte offsets).
+The current implementation covers Phase 1 (JSON Lines storage and CRUD),
+Phase 2 (custom persistent indexes with byte offsets), and Phase 3 (hash-based
+partitioning over multiple JSONL files).
 
 ## Phase 1 rules
 
@@ -63,6 +64,58 @@ offsets. Creating or updating a document currently rebuilds active indexes,
 favoring simple consistency over write throughput. Indexes are limited to
 top-level fields.
 
+## Hash partitioning
+
+`PartitionedCollection` stores a collection in multiple JSONL files and uses the
+document `_id` as its partition key. The partition is selected with
+`SHA-256(_id) % partition_count`; the standard library's randomized `hash()` is
+not used, so an ID routes to the same partition after a restart. The default is
+four partitions, and the count must be at least two.
+
+```python
+from pathlib import Path
+
+from app.engine import PartitionedCollection
+
+collection = PartitionedCollection(Path("data"), partition_count=4)
+collection.create({"_id": "user-006", "name": "Nora", "city": "Rennes"})
+user = collection.read("user-006")
+collection.update("user-006", {"city": "Lyon"})
+rennes_users = collection.find_by("city", "Rennes")
+collection.delete("user-006")
+```
+
+Partition files are named `data/partitions/partition_0.jsonl` through
+`partition_3.jsonl`. `data/partitions/manifest.json` records the count, key,
+algorithm, and metadata version. The count cannot be changed after initial
+creation because doing so would route existing IDs differently. On first
+startup, if `data/documents.jsonl` exists, its documents are copied into the
+selected partition files. The original file is retained as a migration backup;
+subsequent partitioned CRUD writes update only partition files.
+
+Per-partition indexes share `data/indexes/`: for example, `index_0.json` stores
+the ID index for partition 0 and `index_0_field_city_index.json` stores its
+city index. `create_index("city")` creates the field index in each partition.
+When migrating from the single-file collection, any existing top-level field
+indexes are detected and rebuilt separately for each partition.
+CRUD writes refresh indexes for the affected partition. A query containing
+`_id` can be routed to one partition. A query on another field must search all
+partitions (fanout); a field index can reduce the work inside each partition,
+but it cannot identify which hash partition contains a given city.
+
+The three common partitioning strategies are range partitioning (values fall
+into ordered ranges), list/value partitioning (chosen values map to specific
+partitions), and hash partitioning (a hash function distributes keys). This
+phase implements hash partitioning only. Hash partitioning spreads IDs but is
+not suitable for range queries and does not avoid fanout for searches that do
+not contain `_id`.
+
+`partition_counts()` reports each partition's document count. For diagnostic
+searches, `find_with_stats(query)` reports partitions examined, candidate
+documents examined, and bytes read from JSONL. `find_by_scan_with_stats` offers
+the same routing without secondary indexes. Results from a multi-partition
+query are grouped by partition; no global insertion order is promised.
+
 ```python
 user, documents_read = collection.read_with_stats("user-001")
 print(f"Records inspected: {documents_read}")
@@ -80,19 +133,48 @@ python -m pip install -r requirements.txt
 python -m pytest -v
 ruff check app tests
 python -m benchmarks.benchmark_index
+python -m benchmarks.benchmark_partition
 ```
 
 The benchmark uses the same data and target (`city == "Rennes"`) for both
 strategies, with five search repetitions per size. On the development Windows
-environment with Python 3.10.5, the measured query averages were:
+environment with Python 3.10.5, the measured median query times were:
 
-| Documents | Sequential scan | Indexed lookup | Scan records read | Indexed records read | JSONL bytes: scan / indexed |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 12.615 ms | 0.489 ms | 1,000 | 1 | 61,778 / 60 |
-| 10,000 | 143.359 ms | 1.103 ms | 10,000 | 1 | 637,778 / 62 |
-| 100,000 | 1,265.648 ms | 0.776 ms | 100,000 | 1 | 6,577,778 / 64 |
+| Documents | Sequential scan | Indexed lookup | Scan records read | Indexed records read | JSONL bytes: scan / indexed | City index bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 6.997 ms | 0.254 ms | 1,000 | 1 | 61,778 / 60 | 6,051 |
+| 10,000 | 65.864 ms | 0.286 ms | 10,000 | 1 | 637,778 / 62 | 68,453 |
+| 100,000 | 663.656 ms | 0.470 ms | 100,000 | 1 | 6,577,778 / 64 | 782,964 |
 
 These are measurements from one local run, not guarantees. They measure searches
 after the index has been loaded into memory; index construction and startup
 verification are excluded. The indexed byte count covers the matching JSONL line,
 not the already loaded index structure in memory.
+
+The partition benchmark generates identical JSONL datasets for a single-file
+baseline and the partitioned collection, with 1,000, 10,000, and 100,000
+documents. It reports the median of five runs, files/partitions examined,
+matching documents, records examined, JSONL bytes read, and elapsed time. A
+search for `city == "Rennes"` visits every partition (fanout); a search for the
+last `_id` visits only its routed partition. Timings vary by machine and file
+cache state, so record and byte counts show the work more reliably than one
+timing. Partition creation and migration are excluded from query timings.
+
+One local run on Python 3.10.5 produced these scan measurements:
+
+| Documents | City scan ms: flat / partitioned | ID scan ms: flat / partitioned | ID records examined: flat / partitioned |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 7.491 / 8.051 | 7.087 / 1.006 | 1,000 / 126 |
+| 10,000 | 70.868 / 70.062 | 69.533 / 8.643 | 10,000 / 1,245 |
+| 100,000 | 693.962 / 700.094 | 696.306 / 88.892 | 100,000 / 12,418 |
+
+These figures show the expected trade-off: a non-key city search still reads
+every document across all partitions, while an ID lookup reads only its shard.
+They are illustrative single-machine measurements, not performance guarantees.
+
+Partitioning is a local, single-process academic engine. Its in-memory locks do
+not coordinate separate processes, filesystem failures can interrupt a
+multi-file migration, and each CRUD write currently rewrites its entire
+partition and rebuilds that partition's indexes. The manifest detects missing
+files or documents in the wrong partition, but it is not a transaction log or
+backup system.

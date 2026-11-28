@@ -122,6 +122,11 @@ class JsonlStorage:
 
     def read_document_at_offset(self, offset: int) -> Document:
         """Read one JSONL record at a byte offset returned by the binary scanner."""
+        document, _ = self.read_document_at_offset_with_size(offset)
+        return document
+
+    def read_document_at_offset_with_size(self, offset: int) -> tuple[Document, int]:
+        """Read a document at a byte offset and return the JSONL record size."""
         if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
             raise ValueError("A document offset must be a non-negative integer.")
 
@@ -131,11 +136,43 @@ class JsonlStorage:
         if not raw_line:
             raise CorruptStorageError(f"No document exists at byte offset {offset}.")
         try:
-            return validate_document(json.loads(raw_line.decode("utf-8")))
+            document = validate_document(json.loads(raw_line.decode("utf-8")))
+            return document, len(raw_line)
         except (UnicodeDecodeError, json.JSONDecodeError, InvalidDocumentError) as exc:
             raise CorruptStorageError(
                 f"Invalid JSONL record at byte offset {offset}: {exc}"
             ) from exc
+
+    def scan_documents_with_stats(
+        self, field_name: str, value: Any
+    ) -> tuple[list[Document], int, int]:
+        """Scan JSONL and report matching documents, records, and bytes read."""
+        matches: list[Document] = []
+        documents_examined = 0
+        bytes_read = 0
+        with self.lock, self.file_path.open("rb") as file:
+            line_number = 0
+            while True:
+                raw_line = file.readline()
+                if not raw_line:
+                    break
+                line_number += 1
+                bytes_read += len(raw_line)
+                if not raw_line.strip():
+                    continue
+                try:
+                    document = validate_document(json.loads(raw_line.decode("utf-8")))
+                except (UnicodeDecodeError, json.JSONDecodeError, InvalidDocumentError) as exc:
+                    raise CorruptStorageError(
+                        f"Invalid JSONL record at line {line_number}: {exc}"
+                    ) from exc
+
+                documents_examined += 1
+                if document.get(field_name) == value:
+                    matches.append(document)
+                    if field_name == "_id":
+                        break
+        return matches, documents_examined, bytes_read
 
     def append_document(self, document: Document) -> None:
         """Append one valid document and a newline to the JSONL file."""

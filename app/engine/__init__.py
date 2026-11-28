@@ -7,6 +7,12 @@ from app.engine.index import (
     IndexManager,
     IndexNotFoundError,
 )
+from app.engine.partition import (
+    PartitionConfigurationError,
+    PartitionedCollection,
+    PartitionMetadataError,
+    PartitionSearchStats,
+)
 from app.engine.storage import (
     CorruptStorageError,
     DocumentNotFoundError,
@@ -26,4 +32,8 @@ __all__ = [
     "InvalidDocumentError",
     "JsonlCollection",
     "JsonlStorage",
+    "PartitionConfigurationError",
+    "PartitionMetadataError",
+    "PartitionSearchStats",
+    "PartitionedCollection",
 ]

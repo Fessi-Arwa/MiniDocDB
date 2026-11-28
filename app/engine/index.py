@@ -139,15 +139,25 @@ class FieldIndex:
 class IndexManager:
     """Load, create, rebuild, and query persistent field indexes."""
 
-    def __init__(self, storage: JsonlStorage) -> None:
+    def __init__(
+        self,
+        storage: JsonlStorage,
+        index_directory: Path | None = None,
+        index_prefix: str = "",
+    ) -> None:
         self.storage = storage
-        self.directory = storage.file_path.parent / "indexes"
+        self.directory = (
+            Path(index_directory)
+            if index_directory is not None
+            else storage.file_path.parent / "indexes"
+        )
+        self.index_prefix = index_prefix
         self.directory.mkdir(parents=True, exist_ok=True)
         self._indexes: dict[str, FieldIndex] = {}
         self._dirty = False
 
         records, data_digest = self.storage.read_documents_with_offsets()
-        for path in sorted(self.directory.glob("*_index.json")):
+        for path in sorted(self.directory.iterdir()):
             field_name = self._field_name_from_path(path)
             if field_name is None:
                 continue
@@ -188,6 +198,13 @@ class IndexManager:
 
     def find(self, field_name: str, value: Any) -> list[Document]:
         """Use an index to fetch matching documents directly from JSONL offsets."""
+        documents, _, _ = self.find_with_stats(field_name, value)
+        return documents
+
+    def find_with_stats(
+        self, field_name: str, value: Any
+    ) -> tuple[list[Document], int, int]:
+        """Search an index and report candidate documents and JSONL bytes read."""
         with self.storage.lock:
             self._ensure_current()
             index = self._indexes.get(field_name)
@@ -200,8 +217,13 @@ class IndexManager:
                 value if field_name == "_id" else FieldIndex.value_key(value)
             )
             documents: list[Document] = []
-            for offset in index.lookup(value):
-                document = self.storage.read_document_at_offset(offset)
+            offsets = index.lookup(value)
+            bytes_read = 0
+            for offset in offsets:
+                document, record_size = self.storage.read_document_at_offset_with_size(
+                    offset
+                )
+                bytes_read += record_size
                 if field_name in document:
                     actual_key = (
                         document[field_name]
@@ -210,7 +232,7 @@ class IndexManager:
                     )
                     if actual_key == expected_key:
                         documents.append(document)
-            return documents
+            return documents, len(offsets), bytes_read
 
     def indexed_fields(self) -> list[str]:
         """Return the field names currently registered for indexed search."""
@@ -276,13 +298,29 @@ class IndexManager:
 
     def _path_for_field(self, field_name: str) -> Path:
         if field_name == "_id":
-            filename = "id_index.json"
+            filename = (
+                f"{self.index_prefix}.json"
+                if self.index_prefix
+                else "id_index.json"
+            )
         else:
-            filename = "field_{}_index.json".format(quote(field_name, safe=""))
+            encoded_field = quote(field_name, safe="")
+            filename = (
+                f"{self.index_prefix}_field_{encoded_field}_index.json"
+                if self.index_prefix
+                else f"field_{encoded_field}_index.json"
+            )
         return self.directory / filename
 
-    @staticmethod
-    def _field_name_from_path(path: Path) -> str | None:
+    def _field_name_from_path(self, path: Path) -> str | None:
+        if self.index_prefix:
+            if path.name == f"{self.index_prefix}.json":
+                return "_id"
+            prefix = f"{self.index_prefix}_field_"
+            suffix = "_index.json"
+            if path.name.startswith(prefix) and path.name.endswith(suffix):
+                return unquote(path.name[len(prefix) : -len(suffix)])
+            return None
         if path.name == "id_index.json":
             return "_id"
         prefix = "field_"

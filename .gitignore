@@ -20,6 +20,8 @@ venv/
 data/*.jsonl
 data/indexes/*
 !data/indexes/.gitkeep
+data/partitions/*
+!data/partitions/.gitkeep
 
 # Operating system
 .DS_Store

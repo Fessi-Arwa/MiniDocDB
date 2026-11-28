@@ -1,8 +1,9 @@
 """CRUD operations built on top of the JSONL storage layer."""
 
+from pathlib import Path
 from typing import Any
 
-from app.engine.index import FieldIndex, IndexManager
+from app.engine.index import IndexManager
 from app.engine.storage import (
     Document,
     DocumentNotFoundError,
@@ -16,9 +17,18 @@ from app.engine.storage import (
 class JsonlCollection:
     """A document collection persisted as one JSON Lines file."""
 
-    def __init__(self, storage: JsonlStorage) -> None:
+    def __init__(
+        self,
+        storage: JsonlStorage,
+        index_directory: Path | None = None,
+        index_prefix: str = "",
+    ) -> None:
         self.storage = storage
-        self.indexes = IndexManager(storage)
+        self.indexes = IndexManager(
+            storage,
+            index_directory=index_directory,
+            index_prefix=index_prefix,
+        )
 
     def create(self, document: Document) -> Document:
         """Insert a document; callers must provide its unique ``_id``."""
@@ -95,19 +105,26 @@ class JsonlCollection:
         """Find documents using a previously created field index."""
         return self.indexes.find(field_name, value)
 
+    def find_by_with_stats(
+        self, field_name: str, value: Any
+    ) -> tuple[list[Document], int, int]:
+        """Find documents and return indexed candidates and JSONL bytes read."""
+        return self.indexes.find_with_stats(field_name, value)
+
     def rebuild_indexes(self, field_name: str | None = None) -> None:
         """Rebuild one registered index or all indexes from JSONL storage."""
         self.indexes.rebuild_indexes(field_name)
 
     def find_by_scan(self, field_name: str, value: Any) -> list[Document]:
         """Find matching documents by scanning JSONL, without consulting indexes."""
-        expected_key = FieldIndex.value_key(value)
-        return [
-            document
-            for document in self.storage.read_documents()
-            if field_name in document
-            and FieldIndex.value_key(document[field_name]) == expected_key
-        ]
+        documents, _, _ = self.find_by_scan_with_stats(field_name, value)
+        return documents
+
+    def find_by_scan_with_stats(
+        self, field_name: str, value: Any
+    ) -> tuple[list[Document], int, int]:
+        """Find documents sequentially and report records and bytes examined."""
+        return self.storage.scan_documents_with_stats(field_name, value)
 
     def _find_unlocked(self, document_id: str) -> tuple[Document | None, int]:
         documents_read = 0
