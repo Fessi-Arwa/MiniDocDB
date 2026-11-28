@@ -2,7 +2,7 @@
 
 import json
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -76,19 +76,21 @@ class JsonlStorage:
 
     def read_documents(self) -> list[Document]:
         """Load all documents, reporting malformed lines with their line number."""
-        documents: list[Document] = []
+        return list(self.iter_documents())
+
+    def iter_documents(self) -> Iterator[Document]:
+        """Yield documents and report malformed lines with their line number."""
         with self.lock, self.file_path.open("r", encoding="utf-8") as file:
             for line_number, line in enumerate(file, start=1):
                 if not line.strip():
                     continue
                 try:
                     document = json.loads(line)
-                    documents.append(validate_document(document))
+                    yield validate_document(document)
                 except (json.JSONDecodeError, InvalidDocumentError) as exc:
                     raise CorruptStorageError(
                         f"Invalid JSONL record at line {line_number}: {exc}"
                     ) from exc
-        return documents
 
     def append_document(self, document: Document) -> None:
         """Append one valid document and a newline to the JSONL file."""

@@ -28,10 +28,18 @@ collection.update("user-001", {"age": 23})
 collection.delete("user-001")
 ```
 
-The engine uses sequential scans to find documents. Updates and deletes rewrite
-the JSONL file through a temporary file and atomic replacement. Indexes,
-partitioning, networking, replication, containers, and Kubernetes are not part of
-this phase.
+The engine uses sequential scans to find documents. To measure the linear-scan
+baseline, `read_with_stats` returns the document and the number of records
+inspected:
+
+```python
+user, documents_read = collection.read_with_stats("user-001")
+print(f"Records inspected: {documents_read}")
+```
+
+Updates and deletes rewrite the JSONL file through a temporary file and atomic
+replacement. Indexes, partitioning, networking, replication, containers, and
+Kubernetes are not part of this phase.
 
 ## Verify
 

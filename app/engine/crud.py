@@ -22,7 +22,8 @@ class JsonlCollection:
         """Insert a document; callers must provide its unique ``_id``."""
         normalized = validate_document(document)
         with self.storage.lock:
-            if self._find_unlocked(normalized["_id"]) is not None:
+            existing, _ = self._find_unlocked(normalized["_id"])
+            if existing is not None:
                 raise DuplicateDocumentError(
                     f"Document with _id {normalized['_id']!r} already exists."
                 )
@@ -31,13 +32,18 @@ class JsonlCollection:
 
     def read(self, document_id: str) -> Document:
         """Return a document by identifier or raise ``DocumentNotFoundError``."""
+        document, _ = self.read_with_stats(document_id)
+        return document
+
+    def read_with_stats(self, document_id: str) -> tuple[Document, int]:
+        """Return a document and the number of records inspected to find it."""
         with self.storage.lock:
-            document = self._find_unlocked(document_id)
+            document, documents_read = self._find_unlocked(document_id)
         if document is None:
             raise DocumentNotFoundError(
                 f"Document with _id {document_id!r} was not found."
             )
-        return document
+        return document, documents_read
 
     def update(self, document_id: str, changes: dict[str, Any]) -> Document:
         """Merge fields into an existing document while preserving its ``_id``."""
@@ -73,8 +79,10 @@ class JsonlCollection:
                 )
             self.storage.replace_documents(remaining)
 
-    def _find_unlocked(self, document_id: str) -> Document | None:
-        for document in self.storage.read_documents():
+    def _find_unlocked(self, document_id: str) -> tuple[Document | None, int]:
+        documents_read = 0
+        for document in self.storage.iter_documents():
+            documents_read += 1
             if document["_id"] == document_id:
-                return document
-        return None
+                return document, documents_read
+        return None, documents_read
