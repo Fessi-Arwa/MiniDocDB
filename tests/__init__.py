@@ -1,0 +1,1 @@
+"""MiniDocDB test package."""

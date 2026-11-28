@@ -1,0 +1,128 @@
+"""Low-level JSON Lines persistence using only the Python standard library."""
+
+import json
+import threading
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+Document = dict[str, Any]
+
+
+class InvalidDocumentError(ValueError):
+    """Raised when a document cannot be stored as a valid MiniDocDB document."""
+
+
+class DuplicateDocumentError(ValueError):
+    """Raised when a document identifier is already present in a collection."""
+
+
+class DocumentNotFoundError(LookupError):
+    """Raised when the requested document does not exist."""
+
+
+class CorruptStorageError(RuntimeError):
+    """Raised when a JSONL file contains a malformed record."""
+
+
+def validate_document(document: Any) -> Document:
+    """Return a JSON-safe copy of a document with a non-empty string ``_id``."""
+    if not isinstance(document, dict):
+        raise InvalidDocumentError("A document must be a JSON object.")
+
+    def validate_value(value: Any) -> None:
+        if isinstance(value, dict):
+            if any(not isinstance(key, str) for key in value):
+                raise InvalidDocumentError("JSON object keys must be strings.")
+            for nested_value in value.values():
+                validate_value(nested_value)
+        elif isinstance(value, list):
+            for nested_value in value:
+                validate_value(nested_value)
+        elif value is None or isinstance(value, (str, bool, int, float)):
+            return
+        else:
+            raise InvalidDocumentError("A document must contain only valid JSON values.")
+
+    validate_value(document)
+
+    document_id = document.get("_id")
+    
+    if not isinstance(document_id, str) or not document_id.strip():
+        raise InvalidDocumentError("A document must have a non-empty string '_id'.")
+
+    try:
+        serialized = json.dumps(
+            document,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        normalized = json.loads(serialized)
+    except (TypeError, ValueError) as exc:
+        raise InvalidDocumentError("A document must contain only valid JSON values.") from exc
+
+    return normalized
+
+
+class JsonlStorage:
+    """Read, append, and replace JSON documents in a single JSONL file."""
+
+    def __init__(self, file_path: Path) -> None:
+        self.file_path = Path(file_path)
+        self.file_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.file_path.touch(exist_ok=True)
+
+    def read_documents(self) -> list[Document]:
+        """Load all documents, reporting malformed lines with their line number."""
+        documents: list[Document] = []
+        with self.lock, self.file_path.open("r", encoding="utf-8") as file:
+            for line_number, line in enumerate(file, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    document = json.loads(line)
+                    documents.append(validate_document(document))
+                except (json.JSONDecodeError, InvalidDocumentError) as exc:
+                    raise CorruptStorageError(
+                        f"Invalid JSONL record at line {line_number}: {exc}"
+                    ) from exc
+        return documents
+
+    def append_document(self, document: Document) -> None:
+        """Append one valid document and a newline to the JSONL file."""
+        normalized = validate_document(document)
+        line = json.dumps(
+            normalized,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        with self.lock, self.file_path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write(line + "\n")
+            file.flush()
+
+    def replace_documents(self, documents: Iterable[Document]) -> None:
+        """Replace the file contents after validating every document."""
+        normalized = [validate_document(document) for document in documents]
+        contents = "".join(
+            json.dumps(
+                document,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            )
+            + "\n"
+            for document in normalized
+        )
+        temporary_path = self.file_path.with_name(self.file_path.name + ".tmp")
+        with self.lock:
+            try:
+                with temporary_path.open("w", encoding="utf-8", newline="\n") as file:
+                    file.write(contents)
+                    file.flush()
+                temporary_path.replace(self.file_path)
+            finally:
+                if temporary_path.exists():
+                    temporary_path.unlink()
