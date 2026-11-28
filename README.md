@@ -88,9 +88,9 @@ environment with Python 3.10.5, the measured query averages were:
 
 | Documents | Sequential scan | Indexed lookup | Scan records read | Indexed records read | JSONL bytes: scan / indexed |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 7.076 ms | 0.217 ms | 1,000 | 1 | 61,778 / 60 |
-| 10,000 | 81.150 ms | 0.687 ms | 10,000 | 1 | 637,778 / 62 |
-| 100,000 | 909.047 ms | 0.682 ms | 100,000 | 1 | 6,577,778 / 64 |
+| 1,000 | 12.615 ms | 0.489 ms | 1,000 | 1 | 61,778 / 60 |
+| 10,000 | 143.359 ms | 1.103 ms | 10,000 | 1 | 637,778 / 62 |
+| 100,000 | 1,265.648 ms | 0.776 ms | 100,000 | 1 | 6,577,778 / 64 |
 
 These are measurements from one local run, not guarantees. They measure searches
 after the index has been loaded into memory; index construction and startup
