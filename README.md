@@ -121,6 +121,63 @@ user, documents_read = collection.read_with_stats("user-001")
 print(f"Records inspected: {documents_read}")
 ```
 
+## HTTP API and Docker
+
+The FastAPI application exposes the partitioned collection over HTTP. Its data
+directory defaults to `data/` when run locally. In Docker it is `/data`; mount
+a Docker volume there so JSONL files, indexes, and the partition manifest live
+outside the disposable container layer.
+
+From the repository root, build and start the service with Docker Compose:
+
+```powershell
+docker compose up --build -d
+```
+
+Compose publishes the API on <http://localhost:8000> and mounts the named
+`minidocdb-data` volume at `/data`. The interactive API documentation is at
+<http://localhost:8000/docs>.
+
+Available endpoints:
+
+- `GET /health` checks that the application started.
+- `POST /documents` creates a document. The JSON body is the document itself.
+- `GET /documents/{id}` reads a document.
+- `PATCH /documents/{id}` merges the JSON fields in the request body.
+- `DELETE /documents/{id}` deletes a document.
+- `POST /indexes` creates an index, with a body such as `{"field":"city"}`.
+- `POST /search` searches, with a body such as `{"query":{"city":"Rennes"}}`.
+
+For example, in PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/documents `
+  -ContentType "application/json" `
+  -Body '{"_id":"user-001","name":"Arwa","city":"Rennes"}'
+Invoke-RestMethod -Method Get -Uri http://localhost:8000/documents/user-001
+```
+
+To check persistence, stop and remove the container, then start it again:
+
+```powershell
+docker compose down
+docker compose up -d
+Invoke-RestMethod -Method Get -Uri http://localhost:8000/documents/user-001
+```
+
+The named volume remains when `docker compose down` removes the container. Do
+not use `docker compose down --volumes` when you want to keep the data; that
+command deletes the named volume as well. The partition count defaults to four
+and is set when the collection is first initialized. Keep it unchanged when
+restarting with the same volume.
+
+## Continuous integration
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs the Python test
+suite on every push and pull request. When the tests pass, it builds the Docker
+image on a GitHub-hosted runner. The image is loaded into that runner for the
+job and is not pushed to a container registry.
+
 ## Verify
 
 From the repository root, create and activate the virtual environment, install

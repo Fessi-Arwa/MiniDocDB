@@ -1,0 +1,13 @@
+services:
+  minidocdb:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      MINIDOCDB_DATA_DIR: /data
+      MINIDOCDB_PARTITION_COUNT: "4"
+    volumes:
+      - minidocdb-data:/data
+
+volumes:
+  minidocdb-data:
