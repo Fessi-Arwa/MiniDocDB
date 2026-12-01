@@ -111,6 +111,27 @@ class PartitionedCollection:
         partition_id = self.partition_for(document_id)
         self.collections[partition_id].delete(document_id)
 
+    def replace_all(self, documents: list[Document]) -> None:
+        """Replace every partition from a complete replica snapshot."""
+        normalized = [validate_document(document) for document in documents]
+        seen_ids: set[str] = set()
+        buckets: list[list[Document]] = [
+            [] for _ in range(self.partition_count)
+        ]
+        for document in normalized:
+            document_id = document[self.partition_key]
+            if document_id in seen_ids:
+                raise DuplicateDocumentError(
+                    f"Duplicate _id {document_id!r} in replica snapshot."
+                )
+            seen_ids.add(document_id)
+            buckets[self.partition_for(document_id)].append(document)
+
+        for partition_id, collection in enumerate(self.collections):
+            collection.indexes.mark_dirty()
+            collection.storage.replace_documents(buckets[partition_id])
+            collection.indexes.refresh_after_write()
+
     def create_index(self, field_name: str) -> None:
         """Create a consistent index for the field in every partition."""
         for collection in self.collections:

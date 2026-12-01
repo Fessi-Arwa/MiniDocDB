@@ -13,6 +13,7 @@ from app.engine.partition import (
     PartitionMetadataError,
     PartitionSearchStats,
 )
+from app.engine.replication import ReplicationManager
 from app.engine.storage import (
     CorruptStorageError,
     DocumentNotFoundError,
@@ -35,5 +36,6 @@ __all__ = [
     "PartitionConfigurationError",
     "PartitionMetadataError",
     "PartitionSearchStats",
+    "ReplicationManager",
     "PartitionedCollection",
 ]

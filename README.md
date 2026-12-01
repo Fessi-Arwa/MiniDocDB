@@ -178,6 +178,59 @@ suite on every push and pull request. When the tests pass, it builds the Docker
 image on a GitHub-hosted runner. The image is loaded into that runner for the
 job and is not pushed to a container registry.
 
+## Replication between two instances
+
+`compose.replication.yaml` starts two independent MiniDocDB instances with
+separate persistent volumes. Node A is the write primary; Node B forwards writes
+to A and keeps a replica. A write sent to either HTTP port is applied by A and
+then sent to B. If B is offline, A keeps the committed data; B copies a complete
+snapshot from A when it starts and becomes ready. `GET /health` reports each
+node's role and whether its initial synchronization has completed.
+
+Start the pair with:
+
+```powershell
+docker compose -f compose.replication.yaml up --build -d
+```
+
+Node A is available on port `8000`; Node B is available on port `8001`. For
+example, write through Node B and read the same document from both nodes:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8001/documents `
+  -ContentType "application/json" `
+  -Body '{"_id":"replica-check","value":1}'
+Invoke-RestMethod http://localhost:8000/documents/replica-check
+Invoke-RestMethod http://localhost:8001/documents/replica-check
+```
+
+To check recovery, stop Node B, write a document through Node A, then start Node
+B again. Wait until `/health` reports `replication_ready: true`, then read the
+document from B:
+
+```powershell
+docker compose -f compose.replication.yaml stop node-b
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/documents `
+  -ContentType "application/json" `
+  -Body '{"_id":"recovery-check","value":2}'
+docker compose -f compose.replication.yaml start node-b
+do {
+  Start-Sleep -Seconds 1
+  try {
+    $replicaHealth = Invoke-RestMethod http://localhost:8001/health
+  } catch {
+    $replicaHealth = $null
+  }
+} until ($replicaHealth -and $replicaHealth.replication_ready)
+Invoke-RestMethod http://localhost:8001/documents/recovery-check
+```
+
+The nodes keep their data in separate named volumes. `docker compose down`
+preserves those volumes; `docker compose down --volumes` deletes them. This
+academic setup uses one primary, so reads remain available from the replica
+when A is stopped, while writes require A to be available. The instances do not
+elect a new primary automatically.
+
 ## Verify
 
 From the repository root, create and activate the virtual environment, install
