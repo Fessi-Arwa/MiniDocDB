@@ -171,6 +171,13 @@ command deletes the named volume as well. The partition count defaults to four
 and is set when the collection is first initialized. Keep it unchanged when
 restarting with the same volume.
 
+## Continuous integration
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs the Python test
+suite on every push and pull request. When the tests pass, it builds the Docker
+image on a GitHub-hosted runner. The image is loaded into that runner for the
+job and is not pushed to a container registry.
+
 ## Verify
 
 From the repository root, create and activate the virtual environment, install
