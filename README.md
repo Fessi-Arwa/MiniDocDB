@@ -231,6 +231,50 @@ academic setup uses one primary, so reads remain available from the replica
 when A is stopped, while writes require A to be available. The instances do not
 elect a new primary automatically.
 
+## Kubernetes deployment
+
+`k8s/minidocdb.yaml` deploys the primary and replica into the `minidocdb`
+namespace. Separate persistent volume claims hold each node's data, and pod
+anti-affinity places the two instances on different Kubernetes nodes. The
+manifests use the `standard` storage class available in the local `kind-cours`
+cluster. The replica's readiness probe stays closed until it has synchronized
+from the primary.
+
+Build the image and load it into every node of the Kind cluster:
+
+```powershell
+docker build -t minidocdb:local .
+kind load docker-image minidocdb:local --name cours
+```
+
+Deploy and wait for both pods and persistent volume claims:
+
+```powershell
+kubectl --context kind-cours apply -f k8s/minidocdb.yaml
+kubectl --context kind-cours -n minidocdb get pods -o wide -w
+```
+
+The `-o wide` output shows which worker runs each pod. In separate PowerShell
+windows, forward the services to localhost:
+
+If the Compose replication pair is still running, stop its containers first to
+release host ports `8000` and `8001` (the named data volumes are preserved):
+
+```powershell
+docker compose -f compose.replication.yaml down
+```
+
+```powershell
+kubectl --context kind-cours -n minidocdb port-forward service/minidocdb-primary 8000:8000
+```
+
+```powershell
+kubectl --context kind-cours -n minidocdb port-forward service/minidocdb-replica 8001:8000
+```
+
+The same HTTP checks from the Docker Compose replication section can then be
+used against ports `8000` and `8001`.
+
 ## Verify
 
 From the repository root, create and activate the virtual environment, install

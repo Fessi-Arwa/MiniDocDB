@@ -89,6 +89,17 @@ def health() -> dict[str, str | int | bool]:
     }
 
 
+@app.get("/ready")
+def readiness() -> dict[str, str]:
+    """Only route traffic to replicas after they have synchronized once."""
+    if not replication.synchronized:
+        raise HTTPException(
+            status_code=503,
+            detail="Replica synchronization is pending.",
+        )
+    return {"status": "ready"}
+
+
 @app.post("/documents", status_code=status.HTTP_201_CREATED)
 def create_document(document: dict[str, Any]) -> dict[str, Any]:
     """Create a document. The caller must supply its unique ``_id``."""
