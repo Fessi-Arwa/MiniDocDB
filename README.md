@@ -110,6 +110,37 @@ phase implements hash partitioning only. Hash partitioning spreads IDs but is
 not suitable for range queries and does not avoid fanout for searches that do
 not contain `_id`.
 
+## Import the supplied Users.xml sample
+
+The Stack Exchange XML export is sample input; MiniDocDB itself stores JSONL.
+From the repository root, convert the `Users.xml` table and import it into its
+own partitioned collection:
+
+```powershell
+python -m app.tools.import_users
+```
+
+The script streams the XML rows, uses each row's `Id` as `_id`, writes one JSON
+document per line, then opens the collection with four partitions and creates
+an index on `DisplayName`. The imported collection is written under
+`data/imported/users/` and is ignored by Git. The original XML file is not
+modified. Start with this one table; the other XML tables can be imported
+separately if needed.
+
+To inspect an imported user through the HTTP API, point the local server at
+that collection and start it on port `8010`:
+
+```powershell
+$env:MINIDOCDB_DATA_DIR = "data/imported/users"
+python -m uvicorn app.main:app --port 8010
+```
+
+In another PowerShell window, fetch the sample Community user:
+
+```powershell
+Invoke-RestMethod http://localhost:8010/documents/-1
+```
+
 `partition_counts()` reports each partition's document count. For diagnostic
 searches, `find_with_stats(query)` reports partitions examined, candidate
 documents examined, and bytes read from JSONL. `find_by_scan_with_stats` offers
