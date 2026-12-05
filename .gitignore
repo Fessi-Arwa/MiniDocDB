@@ -18,6 +18,10 @@ venv/
 
 # Runtime database files
 data/*.jsonl
+data/imported/
+# Supplied Stack Exchange XML files are local input data, not source code.
+data/data/
+data/__MACOSX/
 data/indexes/*
 !data/indexes/.gitkeep
 data/partitions/*
